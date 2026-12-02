@@ -58,10 +58,13 @@ Read only the pages you need.
 - Sensor 438 sits on the drum, 620 on the housing by default; placement changed between runs.
 - All timestamps are UTC.
 
-## State (snapshot 2026-11-23 from `PMCM01_Data_Preparation.ipynb`)
-- 114 complete cycles; 130 annotations (64 normal, 66 anormal); 20 annotations match no cycle.
-- Review: cycle 12 → abnormal, 45 → excluded, 88 → abnormal. Cycle 29 fails the 80 % vibration coverage rule.
-- 101 usable labelled cycles: 49 normal, 52 abnormal. No plots, features or model yet.
+## State (export of 2026-12-02, `01_data_preparation.ipynb`)
+- 215 complete cycles; 235 operator notes (208 matched, 27 unmatched); the 196 cycles with a note are exported.
+- Review kept: cycle 12 → abnormal, 45 → excluded, 88 → abnormal.
+- Vibration timestamps lag the PLC by 4.4 s (median, middle half 4.3–4.7 s); notebook 01 shifts them
+  before merging. Merged files in `data/processed/merged/` are on the PLC clock.
+- 195 usable cycles: 133 normal, 62 abnormal (long programme 92, short 103). Cycle 29 stays: its gaps
+  lie outside Wash and Spin.
 
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
@@ -94,7 +97,7 @@ Read only the pages you need.
 
 ## Work packages (tick when committed)
 - [x] Phase 0 Setup
-- [ ] Phase 1 Data preparation (export notebook → user runs it in JupyterHub → local preparation)
+- [x] Phase 1 Data preparation (export notebook → user runs it in JupyterHub → local preparation)
 - [ ] Phase 2 Data exploration
 - [ ] Phase 3 Feature engineering
 - [ ] Phase 4 Model training

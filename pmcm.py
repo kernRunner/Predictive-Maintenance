@@ -1,0 +1,223 @@
+"""Shared functions for the PMCM01 washing-machine pipeline (used by notebooks 01 to 05).
+
+Data flow: data/raw (JupyterHub export) -> data/processed (merged cycles, phases, features) ->
+figures/ and results/.
+"""
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent
+RAW = ROOT / "data" / "raw"
+PROCESSED = ROOT / "data" / "processed"
+FIGURES = ROOT / "figures"
+RESULTS = ROOT / "results"
+
+FS = 200  # vibration samples per second and sensor
+SENSORS = (438, 620)
+BITS = {8: "prewash inlet", 10: "main inlet", 11: "door lock", 13: "drain pump", 14: "motor ccw", 15: "motor cw"}
+PHASES = ["PrewashFill", "Prewash", "PrewashDrain", "Fill", "Wash", "Drain", "Spin", "Finalisation"]
+CORE_PHASES = ["Fill", "Wash", "Drain", "Spin"]  # present in both programmes
+LABEL_COLORS = {"normal": "tab:blue", "abnormal": "tab:red"}
+
+
+# ----------------------------------------------------------------------------- loading (phase 1)
+
+def to_utc(values):
+    """Timezone-aware UTC timestamps in nanoseconds; merge_asof needs identical key types."""
+    return pd.to_datetime(values, utc=True, format="mixed").dt.as_unit("ns")
+
+
+def read_table(stem):
+    """Read an exported file, whichever format the export used (Parquet or gzip CSV)."""
+    parquet = stem.with_name(stem.name + ".parquet")
+    return pd.read_parquet(parquet) if parquet.exists() else pd.read_csv(stem.with_name(stem.name + ".csv.gz"))
+
+
+def load_cycles():
+    """Cycle table of the export: one row per detected cycle with label, review and notes."""
+    cycles = pd.read_csv(RAW / "cycles.csv")
+    for column in ("start_time", "end_time"):
+        cycles[column] = to_utc(cycles[column])
+    return cycles
+
+
+def load_plc(cycle_id):
+    """PLC rows of one cycle with the status words fixed and the relevant output bits unpacked."""
+    plc = read_table(RAW / "plc" / f"cycle_{cycle_id:03d}")
+    plc["time"] = to_utc(plc.pop("_time"))
+    plc = plc.sort_values("time").drop_duplicates("time").reset_index(drop=True)
+    # The PLC sends 16-bit words; the database stores them sign-extended, so negative values appear
+    # whenever bit 15 is set (lab guide 5.2.1). Masking restores the original bits.
+    for word in ("inputWord0", "outputWord0", "flagWord4"):
+        plc[word] = plc[word].astype("int64") & 0xFFFF
+    for bit in BITS:
+        plc[f"bit{bit}"] = (plc["outputWord0"] & (1 << bit)) != 0
+    return plc
+
+
+def load_vibration(cycle_id):
+    """Vibration of one cycle: one row per sample and sensor (time, sensor, x, y, z in g)."""
+    vibration = read_table(RAW / "vibration" / f"cycle_{cycle_id:03d}")
+    vibration["time"] = to_utc(vibration["time"])
+    return vibration.sort_values(["sensor", "time"]).drop_duplicates(["sensor", "time"]).reset_index(drop=True)
+
+
+# ----------------------------------------------------------------------------- phases (phase 1)
+
+def segment_phases(plc):
+    """Phase of every PLC row of one cycle, from the output bits only (lab guide 5.4.2 and 5.5.2).
+
+    Fill, drain and spin come straight from the bits. Prewash, Wash and Finalisation have no bit of
+    their own, so they are placed by order. The anchors are the pump blocks: the last one before the
+    spin is the main drain, an earlier one (long programme only) the prewash drain. Wash is the drum
+    movement between the previous anchor and the main drain.
+
+    This differs from listing 5.5.3, which anchors on the first inlet. Some cycles have no inlet
+    command at all (fault 'no_water-filing', two demo runs); with inlet anchors their prewash would
+    be taken for the wash.
+    """
+    b = {n: plc[f"bit{n}"].to_numpy() for n in BITS}
+    active = b[11]
+    motor = active & (b[14] | b[15]) & ~b[13]
+    spin = active & b[13] & b[15]
+    pump = active & b[13] & ~b[15]
+    row = np.arange(len(plc))
+    spin_start = row[spin][0] if spin.any() else len(plc)
+
+    # Number the contiguous pump blocks before the spin (1, 2, ...; 0 = no pump).
+    before_spin = pump & (row < spin_start)
+    block = np.cumsum(before_spin & ~np.r_[False, before_spin[:-1]]) * before_spin
+    main_drain = before_spin & (block == block.max())
+    prewash_drain = before_spin & ~main_drain
+    drain_start = row[main_drain][0] if main_drain.any() else spin_start
+
+    def first_motor(after):
+        hits = row[motor & (row > after)]
+        return hits[0] if len(hits) else None
+
+    phase = np.full(len(plc), None, dtype=object)
+    wash_from = -1
+    if prewash_drain.any():
+        prewash_start, prewash_drain_start = first_motor(-1), row[prewash_drain][0]
+        if prewash_start is not None and prewash_start < prewash_drain_start:
+            phase[active & (row >= prewash_start) & (row < prewash_drain_start)] = "Prewash"
+        wash_from = row[prewash_drain][-1]
+    wash_start = first_motor(wash_from)
+    if wash_start is not None and wash_start < drain_start:
+        phase[active & (row >= wash_start) & (row < drain_start)] = "Wash"
+    phase[active & (row > spin_start)] = "Finalisation"
+    # Bit-defined phases last, so they win where they overlap the order-defined spans.
+    phase[active & b[8]] = "PrewashFill"
+    phase[active & b[10] & ~b[8]] = "Fill"
+    phase[prewash_drain] = "PrewashDrain"
+    phase[main_drain | (pump & (row > spin_start))] = "Drain"
+    phase[spin] = "Spin"
+    return pd.Series(phase, index=plc.index, name="phase")
+
+
+def phase_table(plc):
+    """Start, end and duration of every phase of one cycle (PLC rows with a 'phase' column)."""
+    step = plc["time"].diff().median()
+    table = (plc.dropna(subset=["phase"]).groupby("phase")["time"]
+             .agg(start="min", end="max", rows="size").reset_index())
+    table["duration_s"] = table["rows"] * step.total_seconds()  # robust if a phase is split in pieces
+    return table.sort_values("start").reset_index(drop=True)
+
+
+def dynamic_level(xyz):
+    """Length of the vibration vector after removing each axis' mean (gravity and mounting angle)."""
+    return np.linalg.norm(xyz - xyz.mean(axis=0), axis=1)
+
+
+def envelope(vibration, sensor, t0, step=0.1):
+    """Mean dynamic acceleration of one sensor in time bins of `step` seconds (index = bin number)."""
+    part = vibration[vibration["sensor"] == sensor]
+    bins = np.floor((part["time"] - t0).dt.total_seconds().to_numpy() / step).astype(int)
+    return pd.Series(dynamic_level(part[["x", "y", "z"]].to_numpy())).groupby(bins).mean()
+
+
+def estimate_delay(plc, vibration, sensor=438, max_lag=10.0, step=0.1):
+    """How many seconds the vibration timestamps lag behind the PLC clock in one cycle.
+
+    The drum only moves while a motor bit is on, so the drum sensor's vibration level must follow the
+    motor command. We shift the vibration level against the command in 0.1 s steps (cross-correlation)
+    and return the shift with the highest correlation, together with that correlation.
+    """
+    t0 = plc["time"].iloc[0]
+    level = envelope(vibration, sensor, t0, step)
+    bins = np.arange(level.index.min(), level.index.max() + 1)
+    level = level.reindex(bins)
+    k = np.searchsorted((plc["time"] - t0).dt.total_seconds().to_numpy(), bins * step, side="right") - 1
+    command = (plc["bit14"] | plc["bit15"]).to_numpy()[np.clip(k, 0, None)] & (k >= 0)
+    motor = pd.Series(command.astype(float), index=bins)
+    n = int(round(max_lag / step))
+    corr = pd.Series({shift * step: motor.corr(level.shift(-shift)) for shift in range(-n, n + 1)})
+    return corr.idxmax(), corr.max()
+
+
+def merge_plc_vibration(vibration, plc, delay_s=0.0, columns=("phase", "outputWord0", "analogIn0")):
+    """Attach to every vibration sample the PLC state that was valid at that moment (lab guide 5.2.2).
+
+    The vibration clock runs `delay_s` behind the PLC clock (see estimate_delay), so we first move the
+    vibration timestamps onto the PLC clock. direction='backward' keeps causality: a sample gets the
+    latest PLC row before it. Samples with no PLC row in the 2 s before them (before the cycle or in a
+    PLC gap) are dropped instead of guessed.
+    """
+    vibration = vibration.assign(time=vibration["time"] - pd.Timedelta(seconds=delay_s))
+    merged = pd.merge_asof(vibration.sort_values("time"), plc[["time", *columns]].sort_values("time"),
+                           on="time", direction="backward", tolerance=pd.Timedelta(seconds=2))
+    merged = merged.dropna(subset=["outputWord0"]).astype({"outputWord0": "int32", "analogIn0": "int16"})
+    return merged.sort_values(["sensor", "time"]).reset_index(drop=True)
+
+
+def prepare_cycle(cycle, delay_s):
+    """Clean, segment and merge one cycle (a row of the cycle table).
+
+    Returns the PLC rows with their phase, the merged vibration samples, the phase table (with the
+    share of expected vibration samples per sensor) and a one-row summary for the plausibility checks.
+    """
+    plc = load_plc(cycle.cycle_id)
+    plc["phase"] = segment_phases(plc)
+    raw = load_vibration(cycle.cycle_id)
+    merged = merge_plc_vibration(raw, plc, delay_s)
+
+    phases = phase_table(plc)
+    counts = merged.dropna(subset=["phase"]).groupby(["phase", "sensor"]).size().unstack("sensor")
+    for sensor in SENSORS:
+        column = counts[sensor] if sensor in counts else pd.Series(dtype=float)
+        phases[f"coverage_{sensor}"] = phases["phase"].map(column).fillna(0) / (phases["duration_s"] * FS)
+    phases.insert(0, "cycle_id", cycle.cycle_id)
+
+    # Whole-cycle coverage as in the team's first preparation notebook (raw clock, [start, end]).
+    inside = raw[(raw["time"] >= cycle.start_time) & (raw["time"] < cycle.end_time)]
+    motor = plc["bit14"] | plc["bit15"]
+    summary = {
+        "cycle_id": cycle.cycle_id,
+        "programme": "long" if (phases["phase"] == "PrewashDrain").any() else "short",
+        "prewash_inlet": bool(plc["bit8"].any()),
+        **{f"cycle_coverage_{s}": (inside["sensor"] == s).sum() / (cycle.duration_s * FS) for s in SENSORS},
+        # analogIn0 is the motor speed setpoint (lab guide table 4.1): an objective record of the settings.
+        "wash_setpoint": plc.loc[(plc["phase"] == "Wash") & motor, "analogIn0"].median(),
+        "spin_setpoint": plc.loc[plc["phase"] == "Spin", "analogIn0"].median(),
+    }
+    return plc, merged, phases, summary
+
+
+def load_merged(cycle_id):
+    """Merged vibration + PLC state + phase of one cycle, as written by notebook 01."""
+    return pd.read_parquet(PROCESSED / "merged" / f"cycle_{cycle_id:03d}.parquet")
+
+
+# ----------------------------------------------------------------------------- notes
+
+def note_programme(note):
+    """Programme written in a note ('Short-Cycle', 'Long mode', 'Programme: Short', 'Kurzprogram', ...)."""
+    text = "" if pd.isna(note) else str(note).lower()
+    if re.search(r"\bshort\b|kurz", text):
+        return "short"
+    if re.search(r"\blong\b|\bfull\b|voll|\blang", text):
+        return "long"
+    return None
