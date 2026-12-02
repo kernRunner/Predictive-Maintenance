@@ -108,4 +108,4 @@ Read only the pages you need.
 - [x] Phase 3 Feature engineering
 - [x] Phase 4 Model training
 - [x] Phase 5 Evaluation and testing
-- [ ] Phase 6 Presentation summary
+- [x] Phase 6 Presentation summary
