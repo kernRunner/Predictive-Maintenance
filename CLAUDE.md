@@ -61,10 +61,14 @@ Read only the pages you need.
 ## State (export of 2026-12-02, `01_data_preparation.ipynb`)
 - 215 complete cycles; 235 operator notes (208 matched, 27 unmatched); the 196 cycles with a note are exported.
 - Review kept: cycle 12 → abnormal, 45 → excluded, 88 → abnormal.
-- Vibration timestamps lag the PLC by 4.4 s (median, middle half 4.3–4.7 s); notebook 01 shifts them
-  before merging. Merged files in `data/processed/merged/` are on the PLC clock.
+- 5.5 % of the gateway blocks (960 samples) arrive without gravity; notebook 01 subtracts every block's
+  mean. Vibration timestamps lag the PLC by 4.5 s (median, middle half 4.3–4.7 s); notebook 01 shifts
+  them before merging. Merged files in `data/processed/merged/` are offset-free and on the PLC clock.
 - 195 usable cycles: 133 normal, 62 abnormal (long programme 92, short 103). Cycle 29 stays: its gaps
   lie outside Wash and Spin.
+- Strong day confounding: 2026-11-16 only abnormal, 2026-11-23 and 2026-11-25 only normal. Speed
+  settings partly define the fault ("low speed / movement"). 7 normal-labelled cycles name a fault in
+  their note (44, 66, 67, 199, 202, 203, 205); labels kept, reported in phase 5.
 
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
@@ -98,7 +102,7 @@ Read only the pages you need.
 ## Work packages (tick when committed)
 - [x] Phase 0 Setup
 - [x] Phase 1 Data preparation (export notebook → user runs it in JupyterHub → local preparation)
-- [ ] Phase 2 Data exploration
+- [x] Phase 2 Data exploration
 - [ ] Phase 3 Feature engineering
 - [ ] Phase 4 Model training
 - [ ] Phase 5 Evaluation and testing

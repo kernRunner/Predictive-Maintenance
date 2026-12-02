@@ -59,10 +59,33 @@ def load_plc(cycle_id):
 
 
 def load_vibration(cycle_id):
-    """Vibration of one cycle: one row per sample and sensor (time, sensor, x, y, z in g)."""
+    """Raw vibration of one cycle: one row per sample and sensor (time, sensor, x, y, z in g)."""
     vibration = read_table(RAW / "vibration" / f"cycle_{cycle_id:03d}")
     vibration["time"] = to_utc(vibration["time"])
     return vibration.sort_values(["sensor", "time"]).drop_duplicates(["sensor", "time"]).reset_index(drop=True)
+
+
+def gateway_blocks(vibration, block_size=960):
+    """Number of the gateway block of every sample (input sorted by sensor and time).
+
+    The gateway sends 960 samples (4.8 s) at a time. Blocks are separated by a gap, or follow each
+    other directly, in which case we cut after 960 samples.
+    """
+    new_run = vibration["sensor"].ne(vibration["sensor"].shift()) | (
+        vibration["time"].diff() > pd.Timedelta(milliseconds=50))
+    run = new_run.cumsum()
+    return run * 100 + vibration.groupby(run).cumcount() // block_size
+
+
+def remove_offsets(vibration):
+    """Subtract every gateway block's own mean from x, y and z.
+
+    About 5 % of the blocks arrive with their mean already removed (no gravity), the others with
+    gravity and the mounting angle. Removing the mean of every block treats both kinds alike and keeps
+    the vibration itself; it acts like a high-pass filter at about 0.2 Hz.
+    """
+    xyz = vibration[["x", "y", "z"]]
+    return vibration.assign(**(xyz - xyz.groupby(gateway_blocks(vibration)).transform("mean")))
 
 
 # ----------------------------------------------------------------------------- phases (phase 1)
@@ -182,7 +205,7 @@ def prepare_cycle(cycle, delay_s):
     plc = load_plc(cycle.cycle_id)
     plc["phase"] = segment_phases(plc)
     raw = load_vibration(cycle.cycle_id)
-    merged = merge_plc_vibration(raw, plc, delay_s)
+    merged = merge_plc_vibration(remove_offsets(raw), plc, delay_s)
 
     phases = phase_table(plc)
     counts = merged.dropna(subset=["phase"]).groupby(["phase", "sensor"]).size().unstack("sensor")
@@ -212,6 +235,25 @@ def load_merged(cycle_id):
 
 
 # ----------------------------------------------------------------------------- notes
+
+# Fault families named in the operator notes. Checked in this order, because one note can name
+# several faults ("4_Blocks_Right_Rotation_off"); the more specific actuator fault wins.
+FAULT_TYPES = {
+    "actuator off": r"rotation_off|right_only|left_only|wire|spin off",
+    "water inlet": r"water",
+    "low speed / movement": r"movement|low_wash_spin_speed",
+    "unbalance": r"block|weight|cube",
+}
+
+
+def fault_type(note):
+    """Fault family named in an operator note, or None if the note names no fault."""
+    text = "" if pd.isna(note) else str(note).lower()
+    for name, pattern in FAULT_TYPES.items():
+        if re.search(pattern, text):
+            return name
+    return None
+
 
 def note_programme(note):
     """Programme written in a note ('Short-Cycle', 'Long mode', 'Programme: Short', 'Kurzprogram', ...)."""
