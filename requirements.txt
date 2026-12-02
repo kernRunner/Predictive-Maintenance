@@ -1,0 +1,9 @@
+# Local analysis stack (Python 3.13). Install: python -m pip install -r requirements.txt
+# The JupyterHub export notebook additionally needs influxdb-client (installed there, not here).
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.9.1
+matplotlib==3.11.2
+pyarrow==26.0.1
+jupyter==1.1.1

@@ -1,0 +1,15 @@
+# Course material and exported lab data: the GitHub repo is public
+docs/
+data/
+*.zip
+
+# Personal Claude Code notes
+CLAUDE.local.md
+
+# Local environment and IDE files
+.venv/
+.idea/
+.vscode/
+__pycache__/
+.ipynb_checkpoints/
+.env
