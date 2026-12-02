@@ -276,6 +276,17 @@ def phase_features(part):
     }
 
 
+def load_dataset():
+    """Feature matrix X, target y (1 = abnormal) and cycle table of the usable cycles, in the same order.
+
+    X holds only the 20 vibration features: no IDs, timestamps, labels or settings.
+    """
+    cycles = pd.read_parquet(PROCESSED / "cycles.parquet").query("usable").set_index("cycle_id")
+    X = pd.read_parquet(PROCESSED / "features.parquet").loc[cycles.index, FEATURES]
+    y = (cycles["label"] == "abnormal").astype(int).rename("abnormal")
+    return X, y, cycles
+
+
 def cycle_features(cycle_id):
     """One row per cycle: the five statistics for every feature phase and sensor."""
     merged = load_merged(cycle_id)

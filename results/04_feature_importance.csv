@@ -1,0 +1,21 @@
+,importance,single-feature AUC
+spin_438_dom_freq,0.126,0.12
+wash_438_std,0.104,0.682
+wash_438_ptp,0.089,0.724
+wash_438_rms,0.072,0.658
+wash_620_std,0.067,0.654
+wash_620_rms,0.058,0.614
+wash_438_kurtosis,0.056,0.823
+spin_438_rms,0.056,0.587
+spin_438_ptp,0.049,0.638
+spin_620_std,0.045,0.474
+spin_620_kurtosis,0.044,0.295
+spin_438_std,0.043,0.601
+spin_620_rms,0.039,0.461
+wash_438_dom_freq,0.038,0.405
+wash_620_kurtosis,0.036,0.716
+spin_620_ptp,0.023,0.416
+spin_620_dom_freq,0.02,0.286
+spin_438_kurtosis,0.013,0.649
+wash_620_ptp,0.012,0.616
+wash_620_dom_freq,0.01,0.498

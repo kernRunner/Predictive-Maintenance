@@ -104,6 +104,6 @@ Read only the pages you need.
 - [x] Phase 1 Data preparation (export notebook → user runs it in JupyterHub → local preparation)
 - [x] Phase 2 Data exploration
 - [x] Phase 3 Feature engineering
-- [ ] Phase 4 Model training
+- [x] Phase 4 Model training
 - [ ] Phase 5 Evaluation and testing
 - [ ] Phase 6 Presentation summary
