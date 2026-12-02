@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.signal import welch
+from scipy.stats import kurtosis
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
@@ -232,6 +234,57 @@ def prepare_cycle(cycle, delay_s):
 def load_merged(cycle_id):
     """Merged vibration + PLC state + phase of one cycle, as written by notebook 01."""
     return pd.read_parquet(PROCESSED / "merged" / f"cycle_{cycle_id:03d}.parquet")
+
+
+# ----------------------------------------------------------------------------- features (phase 3)
+
+FEATURE_PHASES = ("Wash", "Spin")  # the phases that every programme has and that move the drum
+STATISTICS = ("rms", "std", "ptp", "kurtosis", "dom_freq")
+FEATURES = [f"{phase.lower()}_{sensor}_{stat}" for phase in FEATURE_PHASES for sensor in SENSORS
+            for stat in STATISTICS]
+# Below 1 Hz there is only the slow swinging of the tub and what is left of the offset removal; the
+# drum turns at 3 Hz or more in the spin even at the lowest speed setting.
+MIN_FREQ = 1.0
+
+
+def spectrum(part, nperseg=512):
+    """Mean power spectrum of x + y + z over the gap-free stretches of `part` (Welch, 2.56 s windows).
+
+    The gateway gaps break the signal into pieces, so we average the spectra of the pieces instead of
+    taking one FFT over a signal with holes.
+    """
+    pieces = (part["time"].diff() > pd.Timedelta(milliseconds=50)).cumsum()
+    freqs, total, n = np.array([]), 0.0, 0
+    for _, piece in part.groupby(pieces):
+        if len(piece) >= nperseg:
+            freqs, power = welch(piece[["x", "y", "z"]].to_numpy(), fs=FS, nperseg=nperseg, axis=0)
+            total, n = total + power.sum(axis=1) * len(piece), n + len(piece)
+    return freqs, (total / n if n else np.array([]))
+
+
+def phase_features(part):
+    """Five numbers that describe the vibration of one sensor in one phase."""
+    level = dynamic_level(part[["x", "y", "z"]].to_numpy())  # vibration strength, independent of mounting
+    freqs, power = spectrum(part)
+    keep = freqs >= MIN_FREQ
+    return {
+        "rms": np.sqrt(np.mean(level ** 2)),  # vibration energy
+        "std": level.std(),                   # how much the strength fluctuates
+        "ptp": np.ptp(level),                 # strongest single shock
+        "kurtosis": kurtosis(level),          # peakiness: single impacts vs. steady vibration
+        "dom_freq": freqs[keep][np.argmax(power[keep])] if keep.any() else np.nan,
+    }
+
+
+def cycle_features(cycle_id):
+    """One row per cycle: the five statistics for every feature phase and sensor."""
+    merged = load_merged(cycle_id)
+    row = {"cycle_id": cycle_id}
+    for phase in FEATURE_PHASES:
+        for sensor in SENSORS:
+            part = merged[(merged["phase"] == phase) & (merged["sensor"] == sensor)]
+            row.update({f"{phase.lower()}_{sensor}_{stat}": value for stat, value in phase_features(part).items()})
+    return row
 
 
 # ----------------------------------------------------------------------------- notes
