@@ -1,0 +1,6 @@
+,majority baseline,settings only,"Random Forest, 5-fold CV","Random Forest, day held out"
+accuracy,0.682,0.708,0.918,0.872
+precision,0.0,0.545,0.883,0.825
+recall (TPR),0.0,0.484,0.855,0.758
+F1,0.0,0.513,0.869,0.79
+FPR,0.0,0.188,0.053,0.075

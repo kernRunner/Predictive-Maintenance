@@ -69,6 +69,8 @@ Read only the pages you need.
 - Strong day confounding: 2026-11-16 only abnormal, 2026-11-23 and 2026-11-25 only normal. Speed
   settings partly define the fault ("low speed / movement"). 7 normal-labelled cycles name a fault in
   their note (44, 66, 67, 199, 202, 203, 205); labels kept, reported in phase 5.
+- Random Forest (20 vibration features, defaults): 5-fold CV accuracy 0.92 ± 0.03, recall 0.86 ± 0.09,
+  FPR 0.05 ± 0.03, F1 0.87 ± 0.05; baseline 0.68; settings only 0.71; days held out 0.87 / recall 0.76.
 
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
@@ -105,5 +107,5 @@ Read only the pages you need.
 - [x] Phase 2 Data exploration
 - [x] Phase 3 Feature engineering
 - [x] Phase 4 Model training
-- [ ] Phase 5 Evaluation and testing
+- [x] Phase 5 Evaluation and testing
 - [ ] Phase 6 Presentation summary

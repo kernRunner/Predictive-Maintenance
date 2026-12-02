@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 from scipy.signal import welch
 from scipy.stats import kurtosis
+from sklearn.base import clone
+from sklearn.metrics import confusion_matrix
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
@@ -327,3 +329,34 @@ def note_programme(note):
     if re.search(r"\blong\b|\bfull\b|voll|\blang", text):
         return "long"
     return None
+
+
+# ----------------------------------------------------------------------------- evaluation (phase 5)
+
+def scores(y_true, y_pred):
+    """Accuracy, precision, recall (= TPR), F1 and FPR with abnormal (1) as the positive class.
+
+    A model that never says abnormal gets precision 0 and F1 0 (no correct alarms), not an error.
+    """
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    return {
+        "accuracy": (tp + tn) / (tp + tn + fp + fn),
+        "precision": tp / (tp + fp) if tp + fp else 0.0,
+        "recall (TPR)": tp / (tp + fn) if tp + fn else np.nan,
+        "F1": 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else np.nan,
+        "FPR": fp / (fp + tn) if fp + tn else np.nan,
+    }
+
+
+def cross_validate(model, X, y, splitter, groups=None):
+    """Scores per fold and the out-of-fold prediction of every cycle.
+
+    Every cycle is predicted exactly once, by a copy of the model that was trained without it.
+    """
+    predicted = pd.Series(0, index=y.index, name="predicted")
+    fold_scores = []
+    for train, test in splitter.split(X, y, groups):
+        fitted = clone(model).fit(X.iloc[train], y.iloc[train])
+        predicted.iloc[test] = fitted.predict(X.iloc[test])
+        fold_scores.append(scores(y.iloc[test], predicted.iloc[test]))
+    return pd.DataFrame(fold_scores), predicted
