@@ -10,8 +10,10 @@ import numpy as np
 import pandas as pd
 from scipy.signal import welch
 from scipy.stats import kurtosis
-from sklearn.base import clone
-from sklearn.metrics import confusion_matrix
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.ensemble import IsolationForest
+from sklearn.metrics import confusion_matrix, roc_auc_score
+from sklearn.model_selection import StratifiedKFold
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
@@ -242,8 +244,16 @@ def load_merged(cycle_id):
 
 FEATURE_PHASES = ("Wash", "Spin")  # the phases that every programme has and that move the drum
 STATISTICS = ("rms", "std", "ptp", "kurtosis", "dom_freq")
-FEATURES = [f"{phase.lower()}_{sensor}_{stat}" for phase in FEATURE_PHASES for sensor in SENSORS
-            for stat in STATISTICS]
+# The five statistics per phase and sensor, used as model features until phase 7. rms, std and ptp are
+# absolute levels: they also change with how firmly and where a sensor is mounted.
+ABSOLUTE_FEATURES = [f"{phase.lower()}_{sensor}_{stat}" for phase in FEATURE_PHASES for sensor in SENSORS
+                     for stat in STATISTICS]
+# The model features: shape, frequency, and ratios of two levels of the same sensor. They do not change
+# when a sensor sits more firmly or at another place, which happened between recording days.
+FEATURES = ([f"{phase.lower()}_{sensor}_{stat}" for phase in FEATURE_PHASES for sensor in SENSORS
+             for stat in ("kurtosis", "dom_freq", "crest", "variation")]
+            + [f"spin_wash_{sensor}_ratio" for sensor in SENSORS]
+            + [f"wash_{sensor}_direction_asym" for sensor in SENSORS])
 # Below 1 Hz there is only the slow swinging of the tub and what is left of the offset removal; the
 # drum turns at 3 Hz or more in the spin even at the lowest speed setting.
 MIN_FREQ = 1.0
@@ -278,37 +288,73 @@ def phase_features(part):
     }
 
 
-def load_dataset():
-    """Feature matrix X, target y (1 = abnormal) and cycle table of the usable cycles, in the same order.
-
-    X holds only the 20 vibration features: no IDs, timestamps, labels or settings.
-    """
-    cycles = pd.read_parquet(PROCESSED / "cycles.parquet").query("usable").set_index("cycle_id")
-    X = pd.read_parquet(PROCESSED / "features.parquet").loc[cycles.index, FEATURES]
-    y = (cycles["label"] == "abnormal").astype(int).rename("abnormal")
-    return X, y, cycles
+def direction_levels(part):
+    """RMS vibration strength while the PLC commands clockwise, counter-clockwise or no rotation."""
+    level = dynamic_level(part[["x", "y", "z"]].to_numpy())
+    word = part["outputWord0"].to_numpy()
+    cw, ccw = (word & (1 << 15)) > 0, (word & (1 << 14)) > 0
+    commands = {"cw": cw & ~ccw, "ccw": ccw & ~cw, "pause": ~cw & ~ccw}
+    return {name: np.sqrt(np.mean(level[chosen] ** 2)) if chosen.any() else np.nan
+            for name, chosen in commands.items()}
 
 
 def cycle_features(cycle_id):
-    """One row per cycle: the five statistics for every feature phase and sensor."""
+    """One row per cycle: the five statistics for every feature phase and sensor, and the wash
+    vibration strength per motor direction."""
     merged = load_merged(cycle_id)
     row = {"cycle_id": cycle_id}
     for phase in FEATURE_PHASES:
         for sensor in SENSORS:
             part = merged[(merged["phase"] == phase) & (merged["sensor"] == sensor)]
             row.update({f"{phase.lower()}_{sensor}_{stat}": value for stat, value in phase_features(part).items()})
+            if phase == "Wash":
+                levels = direction_levels(part)
+                row.update({f"wash_{sensor}_rms_{d}": levels[d] for d in ("cw", "ccw")})
     return row
+
+
+def model_features(stats):
+    """The 20 model features (FEATURES), computed from the statistics of `cycle_features`."""
+    out = pd.DataFrame(index=stats.index)
+    for phase in ("wash", "spin"):
+        for sensor in SENSORS:
+            p = f"{phase}_{sensor}"
+            out[f"{p}_kurtosis"] = stats[f"{p}_kurtosis"]
+            out[f"{p}_dom_freq"] = stats[f"{p}_dom_freq"]
+            out[f"{p}_crest"] = stats[f"{p}_ptp"] / stats[f"{p}_rms"]      # strongest shock vs. mean level
+            out[f"{p}_variation"] = stats[f"{p}_std"] / stats[f"{p}_rms"]  # how unsteady the level is
+    for sensor in SENSORS:
+        # Spin energy relative to wash energy of the same sensor. Faults shift it either way: an unbalance
+        # shakes the tub at spin speed, loose blocks hit the drum in the wash, a slow wash is quieter.
+        out[f"spin_wash_{sensor}_ratio"] = stats[f"spin_{sensor}_rms"] / stats[f"wash_{sensor}_rms"]
+        # A disconnected motor phase moves the drum in one direction only; 0 = both directions alike.
+        out[f"wash_{sensor}_direction_asym"] = np.abs(np.log(stats[f"wash_{sensor}_rms_cw"]
+                                                             / stats[f"wash_{sensor}_rms_ccw"]))
+    return out[FEATURES]
+
+
+def load_dataset(columns=FEATURES):
+    """Feature matrix X, target y (1 = abnormal) and cycle table of the usable cycles, in the same order.
+
+    X holds only vibration features (by default the 20 model features): no IDs, timestamps, labels or
+    settings.
+    """
+    cycles = pd.read_parquet(PROCESSED / "cycles.parquet").query("usable").set_index("cycle_id")
+    X = pd.read_parquet(PROCESSED / "features.parquet").loc[cycles.index, columns]
+    y = (cycles["label"] == "abnormal").astype(int).rename("abnormal")
+    return X, y, cycles
 
 
 # ----------------------------------------------------------------------------- notes
 
-# Fault families named in the operator notes. Checked in this order, because one note can name
-# several faults ("4_Blocks_Right_Rotation_off"); the more specific actuator fault wins.
+# Fault families named in the operator notes. Checked in this order, because one note can name several
+# faults: the specific actuator fault wins ("4_Blocks_Right_Rotation_off"), and a payload wins over a speed
+# setting ("4_blocks_low_wash_movement_anomaly" is an unbalance at low speed).
 FAULT_TYPES = {
     "actuator off": r"rotation_off|right_only|left_only|wire|spin off",
     "water inlet": r"water",
-    "low speed / movement": r"movement|low_wash_spin_speed",
     "unbalance": r"block|weight|cube",
+    "low speed": r"movement|low_wash_spin_speed",
 }
 
 
@@ -319,6 +365,22 @@ def fault_type(note):
         if re.search(pattern, text):
             return name
     return None
+
+
+def task_label(cycles):
+    """Label by the definition of lab task 4 (p. 14), applied to the operator notes: 1, 0 or NaN.
+
+    Task 4: normal runs vary speed and programme on purpose; anomalies are unbalance payloads and actuator
+    failures. So a payload or a removed wire makes a cycle abnormal even if its group called it normal. A
+    cycle whose only named fault is a low speed, and an abnormal label without any named fault, cannot be
+    judged by this definition and are left out (NaN). All other labels stay as recorded.
+    """
+    fault = cycles["note"].map(fault_type)
+    label = (cycles["label"] == "abnormal").astype(float)
+    unjudgeable = (fault == "low speed") | ((label == 1) & fault.isna())
+    label[fault.isin(["unbalance", "actuator off"])] = 1.0
+    label[unjudgeable] = np.nan
+    return label.rename("task label")
 
 
 def note_programme(note):
@@ -348,15 +410,64 @@ def scores(y_true, y_pred):
     }
 
 
-def cross_validate(model, X, y, splitter, groups=None):
-    """Scores per fold and the out-of-fold prediction of every cycle.
+def cross_validate(model, X, y, splitter, groups=None, train_on=None):
+    """Scores per fold, and the out-of-fold prediction and score of every cycle.
 
-    Every cycle is predicted exactly once, by a copy of the model that was trained without it.
+    Every cycle is predicted exactly once, by a copy of the model that was trained without it. The score
+    is the predicted probability of "abnormal" (the decision value for models without probabilities).
+    `train_on` (boolean Series) restricts the training cycles, e.g. to all cycles except one fault family.
     """
     predicted = pd.Series(0, index=y.index, name="predicted")
+    score = pd.Series(np.nan, index=y.index, name="score")
     fold_scores = []
     for train, test in splitter.split(X, y, groups):
+        if train_on is not None:
+            train = train[train_on.to_numpy()[train]]
         fitted = clone(model).fit(X.iloc[train], y.iloc[train])
         predicted.iloc[test] = fitted.predict(X.iloc[test])
-        fold_scores.append(scores(y.iloc[test], predicted.iloc[test]))
-    return pd.DataFrame(fold_scores), predicted
+        score.iloc[test] = (fitted.predict_proba(X.iloc[test])[:, 1] if hasattr(fitted, "predict_proba")
+                            else fitted.decision_function(X.iloc[test]))
+        fold = scores(y.iloc[test], predicted.iloc[test])
+        fold["AUC"] = roc_auc_score(y.iloc[test], score.iloc[test]) if y.iloc[test].nunique() == 2 else np.nan
+        fold_scores.append(fold)
+    return pd.DataFrame(fold_scores), predicted, score
+
+
+def repeated_cv(model, X, y, repeats=10):
+    """Fold scores of stratified 5-fold CV, repeated with `repeats` different shuffles (seeds 0, 1, ...).
+
+    With 62 abnormal cycles one shuffle can be lucky or unlucky by a few cycles; the mean over 10 x 5
+    folds is stable, and the std shows how much a single test fold of 39 cycles varies.
+    """
+    return pd.concat([cross_validate(model, X, y, StratifiedKFold(5, shuffle=True, random_state=seed))[0]
+                      for seed in range(repeats)], ignore_index=True)
+
+
+def mean_std(fold_scores):
+    """'mean ± std' over the folds for every metric."""
+    return fold_scores.agg(["mean", "std"]).T.apply(lambda r: f"{r['mean']:.2f} ± {r['std']:.2f}", axis=1)
+
+
+class NoveltyDetector(ClassifierMixin, BaseEstimator):
+    """Isolation Forest that learns only the normal cycles and flags what is less typical than 95 % of them.
+
+    It never sees an abnormal cycle, so it can also flag fault types that nobody recorded. `fit` uses y
+    only to pick the normal training cycles; the 95 % threshold accepts about 5 % false alarms.
+    """
+
+    def __init__(self, quantile=0.95, random_state=42):
+        self.quantile = quantile
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        normal = X[np.asarray(y) == 0]
+        self.forest_ = IsolationForest(random_state=self.random_state).fit(normal)
+        self.threshold_ = np.quantile(-self.forest_.score_samples(normal), self.quantile)
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def decision_function(self, X):
+        return -self.forest_.score_samples(X) - self.threshold_  # > 0: less typical than the threshold
+
+    def predict(self, X):
+        return (self.decision_function(X) > 0).astype(int)

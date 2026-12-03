@@ -32,8 +32,10 @@ label that a model could learn instead of the fault?
 | Recording day | one day 100 %, two days (77 normal cycles) 0 % | **strong** |
 | Speed setting | 13 of 62 abnormal cycles use a setting no normal cycle uses | partly the fault itself |
 
-- **Fault families** of the 62 abnormal cycles: unbalance 22, actuator off 15, low speed / movement 12,
-  water inlet 10, not described 3.
+- **Fault families** of the 62 abnormal cycles: unbalance 26, actuator off 15, water inlet 10, low speed 8,
+  not described 3. A payload counts before a speed setting (4 cycles had blocks *and* a low speed).
+  The 8 "low speed" cycles differ from normal runs only by their speed setting, which lab task 4 calls
+  normal operating variability (checked in phase 5).
 - **Questionable labels:** 7 cycles are labelled normal although their note names a fault (44, 66, 67,
   199, 202, 203, 205: blocks or cubes, water inlet 75 %, wire removed). One group treated 4 blocks as
   normal load, the others as an anomaly. We keep the operator labels and check in phase 5 how the model

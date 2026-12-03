@@ -1,6 +1,6 @@
-note,cycles,"recall, 5-fold CV","recall, day held out"
-actuator off,15,0.87,0.6
-low speed / movement,12,0.75,0.5
-not described,3,0.33,0.67
-unbalance,22,0.95,1.0
-water inlet,10,0.9,0.8
+,cycles,5-fold CV,day held out,family never seen,Isolation Forest (normal only)
+unbalance,26,0.96,1.0,0.69,0.65
+actuator off,15,1.0,1.0,0.33,0.93
+water inlet,10,0.8,0.9,0.7,0.5
+low speed,8,0.38,0.12,0.0,0.25
+not described,3,0.33,0.33,0.33,0.0

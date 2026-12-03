@@ -13,14 +13,19 @@ Principle: as little as possible, as much as necessary. Prefer simple, explainab
 - Afterwards the professor asks each student individually about the team's results and code.
   Every teammate must be able to explain every phase: code comments and explanation files serve this.
 - Lab instructions `docs/PmCm01.pdf` (v0.9), chapter 2, tasks for the data work (p. 14–16):
+  - Task 4 (p. 14): normal runs vary wash speed, spin speed and programme on purpose; anomalies are
+    unbalance payloads (weights in the drum) or actuator failures (e.g. a disconnected motor phase);
+    groups keep written logs for validation.
   - Task 5 (p. 14): connect to InfluxDB, list the operator observations.
   - Task 6 (p. 15): plot raw vibration of 3–4 cycles; can normal and anomalous runs be told apart by eye?
   - Task 7 (p. 15): clean, align and merge PLC and vibration data (5.2); combined plots (fig. 5.2, 5.3).
   - Task 8 (p. 15): segment into cycles and phases (5.4.2); plot them (fig. 5.6); check plausibility.
   - Task 9 (p. 16): statistical and frequency features per cycle and phase (5.5); box/scatter plots
     normal vs anomalous (fig. 5.7, 5.8); select the most discriminative features, justify them physically.
-  - Task 10 (p. 16): classifier (e.g. Random Forest, SVM, k-Means) trained on operator ground truth
-    (4.4, 5.6); cross-validation across all cycles; accuracy, confusion matrix, TPR, FPR; discuss results.
+  - Task 10 (p. 16): either a supervised classifier on the operator ground truth (4.4, 5.6) or
+    unsupervised clustering (examples: Random Forest, SVM, k-Means); augmentation only if necessary;
+    cross-validation across all cycles; accuracy, confusion matrix, TPR, FPR; discuss results. The
+    guide's own example (5.10) clusters first and then trains a Random Forest on the cluster IDs.
 
 ## PDF pointers (`docs/PmCm01.pdf`; printed page = PDF page)
 Read only the pages you need.
@@ -66,23 +71,36 @@ Read only the pages you need.
   them before merging. Merged files in `data/processed/merged/` are offset-free and on the PLC clock.
 - 195 usable cycles: 133 normal, 62 abnormal (long programme 92, short 103). Cycle 29 stays: its gaps
   lie outside Wash and Spin.
-- Strong day confounding: 2026-11-16 only abnormal, 2026-11-23 and 2026-11-25 only normal. Speed
-  settings partly define the fault ("low speed / movement"). 7 normal-labelled cycles name a fault in
-  their note (44, 66, 67, 199, 202, 203, 205); labels kept, reported in phase 5.
-- Random Forest (20 vibration features, defaults): 5-fold CV accuracy 0.92 ± 0.03, recall 0.86 ± 0.09,
-  FPR 0.05 ± 0.03, F1 0.87 ± 0.05; baseline 0.68; settings only 0.71; days held out 0.87 / recall 0.76.
+- Strong day confounding: 2026-11-16 only abnormal, 2026-11-23 and 2026-11-25 only normal. The sensor
+  mounting changed between days (spin RMS 620/438: 0.17–0.73, but 1.96 on 2026-11-16), so absolute
+  levels mix fault and mounting. Speed settings partly define the fault ("low speed").
+- Fault families of the 62 abnormal cycles: unbalance 26, actuator off 15, water inlet 10, low speed 8,
+  not described 3. 7 normal-labelled cycles name a fault in their note (44, 66, 67, 199, 202, 203, 205);
+  operator labels kept. Task 4 relabels 5 (44, 199, 202, 203, 205) and cannot judge 11 (8 low speed,
+  3 without a named fault).
+- Random Forest (20 scale-free features, defaults), 10 × 5-fold CV: accuracy 0.92 ± 0.04, precision
+  0.89 ± 0.09, recall 0.85 ± 0.09, F1 0.87 ± 0.07, FPR 0.05 ± 0.04, AUC 0.96 ± 0.03; baseline 0.68;
+  settings only 0.74 (F1 0.57); days held out 0.91 / recall 0.84 / FPR 0.05 (absolute features 0.87 /
+  0.76 / 0.08). SVM on par, other models weaker. Never-seen actuator faults: forest 0.33, Isolation Forest
+  (normal only) 0.93. k-Means (k = 3) finds normal, unbalance and actuator groups (ARI 0.54). Task-4
+  labels: 0.98; 12 of the 17 errors of one shuffle lie in the 16 conflicting cycles.
 
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
 - One row per physical cycle. Split and cross-validate by cycle, never by sample.
 - No augmentation: about 100 real cycles are enough, and copies would leak across folds.
-- Features from phases that exist in every programme (at least Wash and Spin), per sensor.
-- Positive class = abnormal. Report accuracy, precision, recall (= TPR), F1, FPR and the confusion
-  matrix as mean ± std over folds, next to a majority-class baseline.
+- Features from phases that exist in every programme (at least Wash and Spin), per sensor. Model
+  features are scale-free (shape, frequency, ratios of two levels of the same sensor), because the sensor
+  mounting changed between days; absolute levels (`pmcm.ABSOLUTE_FEATURES`) only for comparison.
+- Positive class = abnormal. Report accuracy, precision, recall (= TPR), F1, FPR and AUC as mean ± std
+  over 10 × 5 folds (`pmcm.repeated_cv`), the confusion matrix of one shuffle, next to a majority-class
+  baseline.
+- Main results use the operator labels. The task-4 labels (`pmcm.task_label`) are a sensitivity analysis.
 - Confounders: programme (short/long), wash and spin speed, sensor placement, cycle duration. Check
   whether the label depends on them and show that the model does not just learn them.
 - "anormal" mixes several induced faults (unbalance weights, actuator failures such as
-  `MRright_only_Anomaly`, `no_wash_movement`).
+  `MRright_only_Anomaly`, water inlet, low speed settings). `pmcm.fault_type` checks actuator off, water
+  inlet, unbalance, low speed in this order (a payload counts before a speed setting).
 - Keep IDs, timestamps and labels out of the feature matrix.
 - Bugs in the lab listings: the segmentation (p. 54, 58–59) writes `PrewashPhase`, `WashPhase`,
   `FinalisationPhase`; B.5–B.7 expect `prewashPhase`, `washPhase`, `FinalizationPhase`.
@@ -109,3 +127,4 @@ Read only the pages you need.
 - [x] Phase 4 Model training
 - [x] Phase 5 Evaluation and testing
 - [x] Phase 6 Presentation summary
+- [x] Phase 7 Improvements (task-4 labels, scale-free features, model comparison, clustering)
