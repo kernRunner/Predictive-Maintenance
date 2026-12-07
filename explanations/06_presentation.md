@@ -31,14 +31,20 @@ Baseline "always normal" 0.68; settings only 0.74 (F1 0.57); whole days held out
 FPR 0.05. Confusion matrix (one shuffle): 126 normal correct, 7 false alarms, 10 missed, 52 found.
 
 ## Slides
-| # | Time | Message | Figure |
+Deck: `presentation/PMCM01_presentation.pptx` (English, speaker notes with timing on every slide).
+
+| # | Time | Message | Visual |
 |---|---|---|---|
-| 1 | 0:40 | Machine, two sensors, PLC; goal normal/abnormal per cycle; 195 labelled cycles | `figures/02_plc_and_vibration.png` |
-| 2 | 0:50 | Three data fixes: 16-bit words, gateway blocks without gravity, vibration 4.5 s late; phases verified | `figures/01_time_alignment.png` |
-| 3 | 1:00 | Features with physics, scale-free because the mounting changed: rotation frequency (unbalance), shocks (blocks), direction asymmetry (actuator) | `figures/03_features_by_fault.png` |
-| 4 | 0:40 | Seven models compared, Random Forest ≈ SVM; k-Means without labels finds the same fault groups | `figures/04_feature_importance.png` |
-| 5 | 1:10 | Performance vs. baseline, ROC, new days, per fault family; unseen faults → Isolation Forest | `figures/05_roc.png`, `figures/05_results.png` |
-| 6 | 0:40 | Ground truth: 16 cycles conflict with task 4, 12 of 17 errors among them; limits, next steps | `figures/05_confusion_matrix.png` |
+| 1 | 0:10 | Title: 195 cycles, 20 physics-based features, 85 % of the faults found at 5 % false alarms | key figures |
+| 2 | 0:35 | Q1: one verdict per cycle; why no fault-type model | cycles per fault family |
+| 3 | 0:35 | Q2: 10 × 5-fold CV by cycle, the metrics of task 10, checks against shortcuts | evaluation flow |
+| 4 | 0:40 | Q2: ground truth recorded, but 16 labels conflict with task 4; the vibration agrees with the notes | conflicting cycles |
+| 5 | 0:30 | Q3: three data problems fixed first | `figures/01_time_alignment.png` |
+| 6 | 0:45 | Q3: scale-free features with physics | `figures/03_features_by_fault.png` |
+| 7 | 0:35 | Q3: Random Forest chosen from seven models; k-Means check | F1 per model |
+| 8 | 0:50 | Q4: metrics, baseline, settings only, new day, where the errors lie | `figures/05_confusion_matrix.png` |
+| 9 | 0:25 | Limits and next steps | – |
+| 10–13 | backup | Recall per fault family, all models, task-4 labels, decisions vs. lab guide (`decisions.md`) | charts, tables |
 
 ## Key sentences
 - "Most of what looks like a fault in the raw data is first a data problem: we fixed three of them before
@@ -53,6 +59,6 @@ FPR 0.05. Confusion matrix (one shuffle): 126 normal correct, 7 false alarms, 10
 - "12 of the 17 errors are cycles whose label conflicts with task 4 or cannot be checked."
 
 ## Next steps (if asked)
-Check the 16 conflicting cycles against the groups' written logs; one labelling convention for all
-groups; fixed sensor mounting (then absolute levels become usable); more cycles per fault family, then a
+One recording form for all groups (fault type from a list, settings as fields) and one labelling
+convention; fixed sensor mounting (then absolute levels become usable); more cycles per fault family, then a
 multi-class model; in operation, the forest for known faults plus the Isolation Forest for new ones.

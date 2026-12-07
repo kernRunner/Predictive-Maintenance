@@ -30,7 +30,7 @@ explain what it uses.
 
 - Random Forest and SVM are on par; the SVM finds a few more faults at more false alarms, also on new
   days (with threshold 0.4 the forest reaches the same point). The forest needs no scaling, ignores extreme
-  values (kurtosis 1 to several hundred) and shows which features it uses. Chosen: **Random Forest**.
+  values (kurtosis from about −1 to over 1,600) and shows which features it uses. Chosen: **Random Forest**.
 - **k-Means without labels** finds three groups that match the notes: normal, unbalance, actuator. The
   payload cycles labelled normal (44, 202, 203, 205) land in the unbalance group, cycle 199 (wire removed)
   in the actuator group, all 8 low-speed cycles in the normal group; 3 normal cycles without a named fault

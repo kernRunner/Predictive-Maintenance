@@ -76,5 +76,6 @@ vibration levels as features 0.87 / 0.76 / 0.08).
   cycles; 12 of the 17 errors lie in these 16 cycles. With the task-4 labels the forest reaches accuracy
   0.98 (sensitivity analysis).
 
-Details and likely exam questions per phase: `explanations/`. Presentation outline:
-`explanations/06_presentation.md`.
+Details and likely exam questions per phase: `explanations/`. Every decision and the lab-guide page,
+data finding or own choice it rests on: `explanations/decisions.md`. Slides:
+`presentation/PMCM01_presentation.pptx` (outline in `explanations/06_presentation.md`).

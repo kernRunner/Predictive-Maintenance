@@ -88,8 +88,9 @@ Read only the pages you need.
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
 - One row per physical cycle. Split and cross-validate by cycle, never by sample.
-- No augmentation: about 100 real cycles are enough, and copies would leak across folds.
-- Features from phases that exist in every programme (at least Wash and Spin), per sensor. Model
+- No augmentation: 195 real cycles are enough, and copies would leak across folds.
+- Features from Wash and Spin, per sensor: the phases in which the drum moves, present in every
+  programme (why not the other phases: `explanations/decisions.md`). Model
   features are scale-free (shape, frequency, ratios of two levels of the same sensor), because the sensor
   mounting changed between days; absolute levels (`pmcm.ABSOLUTE_FEATURES`) only for comparison.
 - Positive class = abnormal. Report accuracy, precision, recall (= TPR), F1, FPR and AUC as mean ± std
@@ -111,10 +112,12 @@ Read only the pages you need.
   exported data or tokens. Notebooks are committed with outputs (plots, metrics), but no raw-data dumps.
 - Work on branch `pipeline`; one commit per phase, message `Phase N: <name>`. Never push unless asked.
 - Structure: numbered notebooks in the repo root (`01_…` to `05_…`), shared functions in `pmcm.py`,
-  explanation files in `explanations/`, figures in `figures/`, metrics in `results/`.
+  explanation files in `explanations/`, figures in `figures/`, metrics in `results/`, the slide deck in
+  `presentation/`.
 - Code comments in English on the important parts: why, not what.
 - One explanation file per phase in `explanations/`, in English, at most one page: goal, what we did
   and why, results with numbers and figures, limits, 3–5 likely exam questions with short answers.
+  `explanations/decisions.md` ties every decision to its source (lab-guide page, our data, own choice).
 - The teammate's `PMCM01_Data_Preparation.ipynb` may be refactored, merged or deleted. Keep its
   label-review decisions unless the data contradicts them.
 - Local stack: Python 3 in `.venv`, pandas, numpy, scipy, scikit-learn, matplotlib, pyarrow, jupyter.
@@ -128,3 +131,4 @@ Read only the pages you need.
 - [x] Phase 5 Evaluation and testing
 - [x] Phase 6 Presentation summary
 - [x] Phase 7 Improvements (task-4 labels, scale-free features, model comparison, clustering)
+- [x] Phase 8 Presentation deck and decision sources (`presentation/`, `explanations/decisions.md`)

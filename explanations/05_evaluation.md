@@ -41,7 +41,8 @@ that it learns the fault and not something that goes along with it, and check th
 - Only 62 abnormal cycles: a test fold holds 12–13 of them, so recall varies by ± 0.09.
 - The forest recognises fault types it was shown; a new type is often missed (actuator never seen: 0.33).
 - The task-4 rule was written after seeing the errors, and leaving out cycles the forest mostly misses
-  raises the numbers by itself. Checking the 16 cycles against the groups' written logs would settle them.
+  raises the numbers by itself. The groups' written logs, which could settle the 16 cycles, are not
+  available; for 5 of them the vibration shows the fault named in the note (`03` §4, `04` §2).
 
 ## Likely exam questions
 1. **How did you evaluate?** 5-fold stratified cross-validation by cycle, repeated with 10 shuffles:

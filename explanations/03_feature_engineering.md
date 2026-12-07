@@ -19,8 +19,8 @@ explain them physically (lab task 9).
   `direction_asym` = |ln(wash rms clockwise / wash rms counter-clockwise)| (each per sensor).
   `data/processed/features.parquet`, no missing values.
 - **Ranking** by the ROC AUC of each feature alone, only to explain the data: the model gets all 20.
-- Plots: `figures/03_feature_boxplots.png` (like fig. 5.7), `03_top_features_scatter.png` (like fig. 5.8),
-  `03_features_by_fault.png`.
+- Plots: `figures/03_feature_boxplots.png` and `03_top_features_scatter.png` (the summary box and scatter
+  plots of task 9.2), `03_features_by_fault.png`.
 
 ## Results
 | Rank | Feature | AUC | Physics |
