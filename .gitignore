@@ -1,0 +1,5 @@
+.pmcm-cache/
+.pmcm-snapshot/
+.pmcm-full-data/
+.ipynb_checkpoints/
+__pycache__/
