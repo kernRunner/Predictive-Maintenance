@@ -84,6 +84,10 @@ Read only the pages you need.
   0.76 / 0.08). SVM on par, other models weaker. Never-seen actuator faults: forest 0.33, Isolation Forest
   (normal only) 0.93. k-Means (k = 3) finds normal, unbalance and actuator groups (ARI 0.54). Task-4
   labels: 0.98; 12 of the 17 errors of one shuffle lie in the 16 conflicting cycles.
+- `main` holds a teammate's separate runnable demo (commit 6da4a2a, 2026-12-11), built on `init`, not on
+  `pipeline`. It drops the review of cycles 12 and 88 (193 cycles instead of 195). It is not merged into
+  `pipeline`; `explanations/feedback_main_branch.md` lists the differences and the merge steps (resolve in
+  favour of `pipeline`).
 
 ## Analysis rules
 - Labels are `normal` and `abnormal` in our code (the database spells it `anormal`).
@@ -132,3 +136,4 @@ Read only the pages you need.
 - [x] Phase 6 Presentation summary
 - [x] Phase 7 Improvements (task-4 labels, scale-free features, model comparison, clustering)
 - [x] Phase 8 Presentation deck and decision sources (`presentation/`, `explanations/decisions.md`)
+- [x] Phase 9 Feedback on the teammate's demo commit on `main` (`explanations/feedback_main_branch.md`)
