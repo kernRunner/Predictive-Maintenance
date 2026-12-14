@@ -55,7 +55,8 @@ Hand over: *"Now we have the raw files. Marco shows how we clean them."*
 > Two: the sensor also measures gravity, we remove it so only the shaking is left.
 > Three: we fix the 4.5-second delay.
 > Four: we put both together, so every vibration point knows if the machine was washing or spinning.
-> The picture shows it worked: green is washing, orange is spinning, and the colours match the shaking."
+> The picture shows it worked: green is washing, orange is spinning, and the colours match the shaking.
+> Grey are the parts we don't use: water coming in, the prewash, and the water draining just before the spin."
 
 Hand over: *"Now every vibration point is clean and has its phase. [Name 3] shows what the signals look like."*
 
