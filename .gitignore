@@ -13,3 +13,6 @@ CLAUDE.local.md
 __pycache__/
 .ipynb_checkpoints/
 .env
+
+# Export folder, if unzipped or run next to the notebooks
+pmcm01_export/

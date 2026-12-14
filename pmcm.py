@@ -25,7 +25,6 @@ FS = 200  # vibration samples per second and sensor
 SENSORS = (438, 620)
 BITS = {8: "prewash inlet", 10: "main inlet", 11: "door lock", 13: "drain pump", 14: "motor ccw", 15: "motor cw"}
 PHASES = ["PrewashFill", "Prewash", "PrewashDrain", "Fill", "Wash", "Drain", "Spin", "Finalisation"]
-CORE_PHASES = ["Fill", "Wash", "Drain", "Spin"]  # present in both programmes
 LABEL_COLORS = {"normal": "tab:blue", "abnormal": "tab:red"}
 
 
@@ -40,14 +39,6 @@ def read_table(stem):
     """Read an exported file, whichever format the export used (Parquet or gzip CSV)."""
     parquet = stem.with_name(stem.name + ".parquet")
     return pd.read_parquet(parquet) if parquet.exists() else pd.read_csv(stem.with_name(stem.name + ".csv.gz"))
-
-
-def load_cycles():
-    """Cycle table of the export: one row per detected cycle with label, review and notes."""
-    cycles = pd.read_csv(RAW / "cycles.csv")
-    for column in ("start_time", "end_time"):
-        cycles[column] = to_utc(cycles[column])
-    return cycles
 
 
 def load_plc(cycle_id):
@@ -77,10 +68,11 @@ def gateway_blocks(vibration, block_size=960):
     The gateway sends 960 samples (4.8 s) at a time. Blocks are separated by a gap, or follow each
     other directly, in which case we cut after 960 samples.
     """
-    new_run = vibration["sensor"].ne(vibration["sensor"].shift()) | (
-        vibration["time"].diff() > pd.Timedelta(milliseconds=50))
-    run = new_run.cumsum()
-    return run * 100 + vibration.groupby(run).cumcount() // block_size
+    other_sensor = vibration["sensor"] != vibration["sensor"].shift()
+    gap = vibration["time"].diff() > pd.Timedelta(milliseconds=50)
+    run = (other_sensor | gap).cumsum()                         # 1, 2, 3, ... for every gap-free stretch
+    block_in_run = vibration.groupby(run).cumcount() // block_size  # 0, 1, ... every 960 samples
+    return run * 100 + block_in_run                              # one unique number per block
 
 
 def remove_offsets(vibration):
@@ -116,9 +108,10 @@ def segment_phases(plc):
     row = np.arange(len(plc))
     spin_start = row[spin][0] if spin.any() else len(plc)
 
-    # Number the contiguous pump blocks before the spin (1, 2, ...; 0 = no pump).
+    # Number the pump blocks before the spin (1, 2, ...; 0 = pump off).
     before_spin = pump & (row < spin_start)
-    block = np.cumsum(before_spin & ~np.r_[False, before_spin[:-1]]) * before_spin
+    pump_switched_on = before_spin & ~np.r_[False, before_spin[:-1]]  # first row of every pump block
+    block = np.cumsum(pump_switched_on) * before_spin
     main_drain = before_spin & (block == block.max())
     prewash_drain = before_spin & ~main_drain
     drain_start = row[main_drain][0] if main_drain.any() else spin_start
@@ -147,15 +140,6 @@ def segment_phases(plc):
     return pd.Series(phase, index=plc.index, name="phase")
 
 
-def phase_table(plc):
-    """Start, end and duration of every phase of one cycle (PLC rows with a 'phase' column)."""
-    step = plc["time"].diff().median()
-    table = (plc.dropna(subset=["phase"]).groupby("phase")["time"]
-             .agg(start="min", end="max", rows="size").reset_index())
-    table["duration_s"] = table["rows"] * step.total_seconds()  # robust if a phase is split in pieces
-    return table.sort_values("start").reset_index(drop=True)
-
-
 def dynamic_level(xyz):
     """Length of the vibration vector after removing each axis' mean (gravity and mounting angle)."""
     return np.linalg.norm(xyz - xyz.mean(axis=0), axis=1)
@@ -179,27 +163,13 @@ def estimate_delay(plc, vibration, sensor=438, max_lag=10.0, step=0.1):
     level = envelope(vibration, sensor, t0, step)
     bins = np.arange(level.index.min(), level.index.max() + 1)
     level = level.reindex(bins)
-    k = np.searchsorted((plc["time"] - t0).dt.total_seconds().to_numpy(), bins * step, side="right") - 1
-    command = (plc["bit14"] | plc["bit15"]).to_numpy()[np.clip(k, 0, None)] & (k >= 0)
-    motor = pd.Series(command.astype(float), index=bins)
+    # Motor command (1 = motor on) at the time of every bin: the latest PLC row before it.
+    motor_on = (plc["bit14"] | plc["bit15"]).set_axis((plc["time"] - t0).dt.total_seconds())
+    motor = pd.Series(motor_on.reindex(bins * step, method="ffill").fillna(False).astype(float).to_numpy(),
+                      index=bins)
     n = int(round(max_lag / step))
     corr = pd.Series({shift * step: motor.corr(level.shift(-shift)) for shift in range(-n, n + 1)})
     return corr.idxmax(), corr.max()
-
-
-def merge_plc_vibration(vibration, plc, delay_s=0.0, columns=("phase", "outputWord0", "analogIn0")):
-    """Attach to every vibration sample the PLC state that was valid at that moment (lab guide 5.2.2).
-
-    The vibration clock runs `delay_s` behind the PLC clock (see estimate_delay), so we first move the
-    vibration timestamps onto the PLC clock. direction='backward' keeps causality: a sample gets the
-    latest PLC row before it. Samples with no PLC row in the 2 s before them (before the cycle or in a
-    PLC gap) are dropped instead of guessed.
-    """
-    vibration = vibration.assign(time=vibration["time"] - pd.Timedelta(seconds=delay_s))
-    merged = pd.merge_asof(vibration.sort_values("time"), plc[["time", *columns]].sort_values("time"),
-                           on="time", direction="backward", tolerance=pd.Timedelta(seconds=2))
-    merged = merged.dropna(subset=["outputWord0"]).astype({"outputWord0": "int32", "analogIn0": "int16"})
-    return merged.sort_values(["sensor", "time"]).reset_index(drop=True)
 
 
 def prepare_cycle(cycle, delay_s):
@@ -211,9 +181,24 @@ def prepare_cycle(cycle, delay_s):
     plc = load_plc(cycle.cycle_id)
     plc["phase"] = segment_phases(plc)
     raw = load_vibration(cycle.cycle_id)
-    merged = merge_plc_vibration(remove_offsets(raw), plc, delay_s)
 
-    phases = phase_table(plc)
+    # Attach to every vibration sample the PLC state valid at that moment (lab guide 5.2.2). The vibration
+    # clock runs `delay_s` behind the PLC (see estimate_delay), so we first move it onto the PLC clock.
+    # direction='backward' keeps causality: a sample gets the latest PLC row before it. Samples with no PLC
+    # row in the 2 s before them (before the cycle or in a PLC gap) are dropped instead of guessed.
+    vibration = remove_offsets(raw)
+    vibration["time"] -= pd.Timedelta(seconds=delay_s)
+    merged = pd.merge_asof(vibration.sort_values("time"),
+                           plc[["time", "phase", "outputWord0", "analogIn0"]].sort_values("time"),
+                           on="time", direction="backward", tolerance=pd.Timedelta(seconds=2))
+    merged = (merged.dropna(subset=["outputWord0"]).astype({"outputWord0": "int32", "analogIn0": "int16"})
+              .sort_values(["sensor", "time"]).reset_index(drop=True))
+
+    # Start, end and duration of every phase; duration = rows x PLC step, robust if a phase is split in pieces.
+    phases = (plc.dropna(subset=["phase"]).groupby("phase")["time"]
+              .agg(start="min", end="max", rows="size").reset_index())
+    phases["duration_s"] = phases["rows"] * plc["time"].diff().median().total_seconds()
+    phases = phases.sort_values("start").reset_index(drop=True)
     counts = merged.dropna(subset=["phase"]).groupby(["phase", "sensor"]).size().unstack("sensor")
     for sensor in SENSORS:
         column = counts[sensor] if sensor in counts else pd.Series(dtype=float)
@@ -259,25 +244,18 @@ FEATURES = ([f"{phase.lower()}_{sensor}_{stat}" for phase in FEATURE_PHASES for 
 MIN_FREQ = 1.0
 
 
-def spectrum(part, nperseg=512):
-    """Mean power spectrum of x + y + z over the gap-free stretches of `part` (Welch, 2.56 s windows).
-
-    The gateway gaps break the signal into pieces, so we average the spectra of the pieces instead of
-    taking one FFT over a signal with holes.
-    """
+def phase_features(part, nperseg=512):
+    """Five numbers that describe the vibration of one sensor in one phase."""
+    level = dynamic_level(part[["x", "y", "z"]].to_numpy())  # vibration strength, independent of mounting
+    # Mean power spectrum of x + y + z (Welch, 2.56 s windows). The gateway gaps break the signal into
+    # pieces, so we average the spectra of the gap-free pieces instead of one FFT over a signal with holes.
     pieces = (part["time"].diff() > pd.Timedelta(milliseconds=50)).cumsum()
     freqs, total, n = np.array([]), 0.0, 0
     for _, piece in part.groupby(pieces):
         if len(piece) >= nperseg:
             freqs, power = welch(piece[["x", "y", "z"]].to_numpy(), fs=FS, nperseg=nperseg, axis=0)
             total, n = total + power.sum(axis=1) * len(piece), n + len(piece)
-    return freqs, (total / n if n else np.array([]))
-
-
-def phase_features(part):
-    """Five numbers that describe the vibration of one sensor in one phase."""
-    level = dynamic_level(part[["x", "y", "z"]].to_numpy())  # vibration strength, independent of mounting
-    freqs, power = spectrum(part)
+    power = total / n if n else np.array([])
     keep = freqs >= MIN_FREQ
     return {
         "rms": np.sqrt(np.mean(level ** 2)),  # vibration energy
@@ -381,16 +359,6 @@ def task_label(cycles):
     label[fault.isin(["unbalance", "actuator off"])] = 1.0
     label[unjudgeable] = np.nan
     return label.rename("task label")
-
-
-def note_programme(note):
-    """Programme written in a note ('Short-Cycle', 'Long mode', 'Programme: Short', 'Kurzprogram', ...)."""
-    text = "" if pd.isna(note) else str(note).lower()
-    if re.search(r"\bshort\b|kurz", text):
-        return "short"
-    if re.search(r"\blong\b|\bfull\b|voll|\blang", text):
-        return "long"
-    return None
 
 
 # ----------------------------------------------------------------------------- evaluation (phase 5)
