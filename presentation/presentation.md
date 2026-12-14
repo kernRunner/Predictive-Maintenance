@@ -72,7 +72,8 @@ Hand over: *"Now every vibration point is clean and has its phase. [Name 3] show
 **Slide 8 (labels per day)**
 > "This table is the biggest trap in our data. On some days only abnormal cycles were recorded, on others only
 > normal ones, and the sensors were mounted differently each day. A model could learn 'which day' instead of
-> 'which fault'. Sufyan will show that our model does not just do that."
+> 'which fault'. Many groups recorded on different dates, so we also test the model with one whole date left out.
+> The results are on slide 12."
 
 Hand over: *"So we need numbers that describe the fault. Grecia shows our features."*
 
@@ -81,7 +82,7 @@ Hand over: *"So we need numbers that describe the fault. Grecia shows our featur
 ## Grecia: features (notebook 03)
 
 **Slide 9 (20 features)**
-> "One cycle has about 44,000 measurements per sensor, far too many. So we summarise each cycle with a few
+> "One cycle has about 40,000 measurements per sensor, far too many. So we summarise each cycle with a few
 > numbers. We only look at washing and spinning, because the drum moves there and every programme has them.
 > For each, and for both sensors, we compute five numbers: how strong the shaking is, how much it changes,
 > the biggest swing, how many sudden hits there are, and the main frequency. 2 phases × 2 sensors × 5 = 20 numbers per cycle."
