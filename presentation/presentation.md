@@ -49,7 +49,9 @@ Hand over: *"Now we have the raw files. Marco shows how we clean them."*
 
 **Slide 6 (four cleaning steps)**
 > "We clean the data in four simple steps.
-> One: the machine signals were stored wrongly, we repair them, so we know when motor, pump and water are on.
+> One: the machine sends its state as one number made of 16 on/off switches: door, water, pump, motor.
+> The database stored that number with a wrong minus sign, so the switches could not be read.
+> We remove the sign, and then we know exactly when the motor, pump and water were on.
 > Two: the sensor also measures gravity, we remove it so only the shaking is left.
 > Three: we fix the 4.5-second delay.
 > Four: we put both together, so every vibration point knows if the machine was washing or spinning.
@@ -126,6 +128,7 @@ Hand over: *"Single numbers already help. Sufyan combines all 20 in one model."*
 | Which cycles did you drop and why? | 20 without a note, cycle 45 with contradicting notes, and 223–225, which stopped while filling. |
 | Why only washing and spinning? | The drum moves only there, and every programme has these two phases. |
 | What is the 4.5 s delay? | The vibration timestamps are 4.5 s late compared with the machine signals. We measured it by matching the vibration to the motor signal and shifted the data back. |
+| What does `& 0xFFFF` do? | The PLC number holds 16 on/off switches. The database stored it as signed, so with the motor switch (bit 15) on it looks negative: −30720 instead of 34816. `& 0xFFFF` keeps only the 16 switches and gives back 34816 (lab guide 5.2.1). |
 | Why remove gravity block by block? | The sensor sends blocks of 960 values; about 5 % arrive without gravity. Subtracting each block's average treats both kinds the same. |
 | Why Random Forest? | Suggested by the lab guide, works without tuning, and shows which features it uses. |
 | What is cross-validation? | Train on 4 of 5 groups of cycles, test on the 5th, five times, so every cycle is tested by a model that never saw it. |
